@@ -1,0 +1,188 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id             String        @id
+  email          String        @unique
+  name           String
+  onboardingDone Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  settings       UserSettings?
+  projects       Project[]
+  tasks          Task[]
+  notes          Note[]
+  reminders      Reminder[]
+  transactions   Transaction[]
+  goals          Goal[]
+  creditCards    CreditCard[]
+}
+
+model UserSettings {
+  id                       String  @id @default(uuid())
+  userId                   String  @unique
+  user                     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  theme                    String  @default("dark")
+  monthlyIncomeEstimate    Float   @default(0)
+  notificationEnabled      Boolean @default(true)
+  emailNotificationEnabled Boolean @default(false)
+  currency                 String  @default("₺")
+  mainGoal                 String  @default("")
+}
+
+model Project {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  color       String
+  description String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  tasks       Task[]
+}
+
+model Task {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parentTaskId   String?
+  parentTask     Task?    @relation("SubTasks", fields: [parentTaskId], references: [id])
+  subTasks       Task[]   @relation("SubTasks")
+  title          String
+  description    String   @default("")
+  status         String   @default("todo")
+  priority       String   @default("medium")
+  startDate      String?
+  dueDate        String?
+  estimatedHours Float?
+  actualHours    Float?
+  progress       Int      @default(0)
+  tags           String   @default("[]")
+  repeatRule     String   @default("none")
+  dependsOn      String?
+  orderIndex     Int      @default(0)
+  archived       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model Note {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      String
+  content    String
+  pinned     Boolean  @default(false)
+  tags       String   @default("[]")
+  importance String   @default("medium")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Reminder {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  description String   @default("")
+  datetime    String
+  repeatRule  String   @default("none")
+  linkedType  String?
+  linkedId    String?
+  completed   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+}
+
+model Transaction {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date          String
+  type          String
+  category      String
+  amount        Float
+  note          String   @default("")
+  paymentMethod String
+  repeatRule    String   @default("none")
+  createdAt     DateTime @default(now())
+}
+
+model Goal {
+  id                String            @id @default(uuid())
+  userId            String
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name              String
+  description       String            @default("")
+  targetAmount      Float
+  currentSaved      Float             @default(0)
+  targetDate        String?
+  monthlyPlanAmount Float?
+  priority          String
+  completed         Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  savingsMovements  SavingsMovement[]
+}
+
+model SavingsMovement {
+  id     String @id @default(uuid())
+  goalId String
+  goal   Goal   @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  amount Float
+  type   String
+  note   String @default("")
+  date   String
+}
+
+model CreditCard {
+  id             String              @id @default(uuid())
+  userId         String
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bankName       String
+  cardName       String
+  cardLastFour   String
+  cardLimit      Float
+  currentDebt    Float               @default(0)
+  minimumPayment Float               @default(0)
+  statementDate  Int
+  dueDate        Int
+  interestRate   Float
+  color          String
+  isActive       Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  payments       CreditCardPayment[]
+  installments   Installment[]
+}
+
+model CreditCardPayment {
+  id     String     @id @default(uuid())
+  cardId String
+  card   CreditCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  amount Float
+  date   String
+  type   String
+  note   String     @default("")
+}
+
+model Installment {
+  id               String     @id @default(uuid())
+  cardId           String
+  card             CreditCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  description      String
+  totalAmount      Float
+  installmentCount Int
+  paidInstallments Int        @default(0)
+  monthlyAmount    Float
+  startDate        String
+  isActive         Boolean    @default(true)
+  createdAt        DateTime   @default(now())
+}

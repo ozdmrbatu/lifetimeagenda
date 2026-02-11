@@ -3,7 +3,8 @@
 // Kişisel Ajanda - Global State (Context + localStorage)
 // ============================================
 
-import React, { createContext, useContext, useReducer, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useReducer, useEffect, useCallback, useRef } from 'react';
+import { useUser } from "@clerk/nextjs";
 import {
     User, Project, Task, Note, Reminder, Transaction, Goal, SavingsMovement,
     CreditCard, CreditCardPayment, Installment, Theme, TaskStatus
@@ -29,11 +30,14 @@ interface AppState {
     creditCardPayments: CreditCardPayment[];
     installments: Installment[];
     initialized: boolean;
+    isAuthenticated: boolean; // Giriş yapıldı mı?
 }
 
 // ---- Actions ----
 type Action =
     | { type: 'INIT'; payload: AppState }
+    | { type: 'LOGIN' }
+    | { type: 'LOGOUT' }
     | { type: 'SET_THEME'; payload: Theme }
     | { type: 'UPDATE_USER'; payload: Partial<User> }
     | { type: 'UPDATE_SETTINGS'; payload: Partial<User['settings']> }
@@ -83,7 +87,18 @@ type Action =
 function appReducer(state: AppState, action: Action): AppState {
     switch (action.type) {
         case 'INIT':
-            return { ...action.payload, initialized: true };
+        case 'INIT':
+            return {
+                ...action.payload,
+                initialized: true,
+                isAuthenticated: false // Clerk useEffect will update this
+            };
+
+        case 'LOGIN':
+            return { ...state, isAuthenticated: true };
+
+        case 'LOGOUT':
+            return { ...state, isAuthenticated: false };
 
         case 'SET_THEME':
             return {
@@ -317,6 +332,7 @@ function getInitialState(): AppState {
         creditCardPayments: seedCreditCardPayments,
         installments: seedInstallments,
         initialized: false,
+        isAuthenticated: false,
     };
 }
 
@@ -369,7 +385,8 @@ function loadFromStorage(): AppState | null {
                 creditCards: parsed.creditCards || initial.creditCards,
                 creditCardPayments: parsed.creditCardPayments || initial.creditCardPayments,
                 installments: parsed.installments || initial.installments,
-                initialized: true
+                initialized: true,
+                isAuthenticated: false // LocalStorage'dan yüklenince güvenli olması için kapalı başla
             };
         }
     } catch (e) {
@@ -378,10 +395,73 @@ function loadFromStorage(): AppState | null {
     return null;
 }
 
+// ---- Database sync helpers ----
+async function syncToDb(state: AppState) {
+    try {
+        const response = await fetch('/api/data', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                user: state.user,
+                projects: state.projects,
+                tasks: state.tasks,
+                notes: state.notes,
+                reminders: state.reminders,
+                transactions: state.transactions,
+                goals: state.goals,
+                savingsMovements: state.savingsMovements,
+                creditCards: state.creditCards,
+                creditCardPayments: state.creditCardPayments,
+                installments: state.installments,
+            }),
+        });
+        if (!response.ok) {
+            console.error('DB sync failed:', await response.text());
+        }
+    } catch (e) {
+        console.error('DB sync error:', e);
+    }
+}
+
+async function loadFromDb(userId: string): Promise<AppState | null> {
+    try {
+        const response = await fetch(`/api/data?userId=${encodeURIComponent(userId)}`);
+        if (!response.ok) return null;
+        const data = await response.json();
+        if (!data.exists) return null;
+
+        const initial = getInitialState();
+        return {
+            user: {
+                ...initial.user,
+                ...data.user,
+                settings: data.user.settings || initial.user.settings,
+            },
+            projects: data.projects || initial.projects,
+            tasks: data.tasks || initial.tasks,
+            notes: data.notes || initial.notes,
+            reminders: data.reminders || initial.reminders,
+            transactions: data.transactions || initial.transactions,
+            goals: data.goals || initial.goals,
+            savingsMovements: data.savingsMovements || initial.savingsMovements,
+            creditCards: data.creditCards || initial.creditCards,
+            creditCardPayments: data.creditCardPayments || initial.creditCardPayments,
+            installments: data.installments || initial.installments,
+            initialized: true,
+            isAuthenticated: false,
+        };
+    } catch (e) {
+        console.error('DB load error:', e);
+        return null;
+    }
+}
+
 // ---- Context ----
 interface AppContextType {
     state: AppState;
     dispatch: React.Dispatch<Action>;
+    login: () => void;
+    logout: () => void;
     // Convenience methods
     addTask: (task: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>) => string;
     updateTask: (id: string, data: Partial<Task>) => void;
@@ -416,12 +496,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
     }, []);
 
-    // Save to localStorage on state change
+    // Save to localStorage on state change + debounced DB sync
+    const dbSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
     useEffect(() => {
         if (state.initialized) {
             saveToStorage(state);
+
+            // Debounced DB sync (2 saniye bekle)
+            if (dbSyncTimer.current) {
+                clearTimeout(dbSyncTimer.current);
+            }
+            dbSyncTimer.current = setTimeout(() => {
+                syncToDb(state);
+            }, 2000);
         }
+
+        return () => {
+            if (dbSyncTimer.current) {
+                clearTimeout(dbSyncTimer.current);
+            }
+        };
     }, [state]);
+
+    // Clerk Auth Sync
+    const { isSignedIn, user: clerkUser } = useUser();
+
+    useEffect(() => {
+        if (isSignedIn) {
+            dispatch({ type: 'LOGIN' });
+            // Opsiyonel: Clerk'ten gelen kullanıcı bilgilerini store'a yazabiliriz
+            if (clerkUser) {
+                dispatch({
+                    type: 'UPDATE_USER',
+                    payload: {
+                        name: clerkUser.fullName || clerkUser.username || 'Kullanıcı',
+                        email: clerkUser.primaryEmailAddress?.emailAddress || ''
+                    }
+                });
+            }
+        } else {
+            dispatch({ type: 'LOGOUT' });
+        }
+    }, [isSignedIn, clerkUser]);
 
     // Apply theme
     useEffect(() => {
@@ -429,6 +546,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             document.documentElement.classList.toggle('dark', state.user.settings.theme === 'dark');
         }
     }, [state.user?.settings?.theme, state.initialized]);
+
+    // Auth helpers
+    const login = useCallback(() => dispatch({ type: 'LOGIN' }), []);
+    const logout = useCallback(() => dispatch({ type: 'LOGOUT' }), []);
 
     const addTask = useCallback((taskData: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>): string => {
         const id = generateId();
@@ -525,6 +646,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             addCardPayment,
             addInstallment,
             getTaskProgress,
+            login,
+            logout,
         }}>
             {children}
         </AppContext.Provider>
